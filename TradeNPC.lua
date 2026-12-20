@@ -5,7 +5,7 @@ packets = require('packets')
 
 _addon.name = 'TradeNPC'
 _addon.author = 'Ivaar,Kaiconure'
-_addon.version = '1.2026.1116'
+_addon.version = '1.2026.1220'
 _addon.command = 'tradenpc'
 
 function write_message(format, ...)
@@ -48,19 +48,10 @@ function wait_for_event(max_duration)
     return true
 end
 
-function get_item_res(item)
-    for k,v in pairs(res_items) do
-        if v.en:lower() == item or v.enl:lower() == item then
-            return v
-        end
-    end
-    return nil
-end
-
-function count_item(inventory, item_id)
+function count_item(inventory, item_id, exclude)
     local count = 0
     for k, v in ipairs(inventory) do
-        if v.id == item_id and v.count >= 0 and v.status == 0 then
+        if v.id == item_id and v.count >= 0 and v.status == 0 and not (exclude and exclude[k]) then
             count = count + v.count
         end
     end
@@ -68,13 +59,33 @@ function count_item(inventory, item_id)
     return count
 end
 
-function find_item(inventory, item_id, count, exclude)
-    for k, v in ipairs(inventory) do
-        if v.id == item_id and v.count >= count and v.status == 0 and not exclude[k] then
-            return k
+local function get_item_res(name, inventory, units, exclude)
+    local first_match
+    for _, item in pairs(res_items) do
+        if (item.en:lower() == name or item.enl:lower() == name) and not item.flags['Linkshell'] then
+            first_match = first_match or item
+            local available = count_item(inventory, item.id, exclude)
+            if available >= (units or 1) then
+                return item, units or available
+            end
         end
     end
-    return nil
+    -- Keep a known name distinct from an invalid one, including empty "all" requests.
+    if not units then return first_match, 0 end
+    return first_match, nil
+end
+
+function find_item(inventory, item_id, count, exclude)
+    local largest
+    for k, v in ipairs(inventory) do
+        if v.id == item_id and v.count > 0 and v.status == 0 and not exclude[k] then
+            if v.count >= count then return k end
+            if not largest or v.count > inventory[largest].count then
+                largest = k
+            end
+        end
+    end
+    return largest
 end
 
 function format_price(price)
@@ -207,26 +218,19 @@ function doTrades(...)
             end
 
             local name = windower.convert_auto_trans(args[x*2]):lower()
-            local item = get_item_res(name)
-
-            local units = string.lower(args[x*2-1] or '')
-            if item and units == 'all' or units == '*' then
-                units = count_item(inventory, item.id)                
-            else
-                units = tonumber(units)
-            end
-
-            if not item or item.flags['Linkshell'] == true then
-                write_message('[%s] not a valid item name: arg %d', name, x*2)
+            local quantity = string.lower(args[x*2-1] or '')
+            local requested = tonumber(quantity)
+            if not requested and quantity ~= 'all' and quantity ~= '*' then
+                write_message('Invalid quantity: arg %d', x*2-1)
                 return
             end
 
-            -- We will not validate the actual number of units here. The original implementation would bail here
-            -- if no items were found, but the "all" option would often lead to zero items if the player had none 
-            -- a partcular item. By allowing zero through, we will skip adding that item to the trade and will
-            -- move on. The check added below the for loop will catch the case where nothing is added at all.
-            if not units then
-                write_message('Invalid quantity: arg %d', x*2-1)
+            local item, units = get_item_res(name, inventory, requested, exclude)
+            if not item then
+                write_message('[%s] not a valid item name: arg %d', name, x*2)
+                return
+            elseif not units then
+                write_message('Could not find [%s] x%d in your inventory.', item.name, requested)
                 return
             end
 
@@ -240,6 +244,7 @@ function doTrades(...)
                         write_message('Could not find [%s] x%d in your inventory.', item.name, units)
                         return
                     end
+                    count = math.min(count, inventory[index].count)
                     exclude[index] = true
                     ind[#ind+1] = index
                     qty[#qty+1] = count

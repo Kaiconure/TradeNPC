@@ -16,6 +16,8 @@ For items, quantity can be `all` or `*` to try and trade all instances of a give
 
 Accepts auto-translate, short or full item name.
 
+If several item IDs share a short or full name, TradeNPC uses the first matching ID with enough available units. For example, `//tradenpc 2 "Kiddie Present"` can use two stacks of the same ID, but won't combine different IDs. With `all` or `*`, it trades the first matching ID you have available.
+
 If the item name is more than one word you must use quotes or auto-translate.
 
 Multiple items can be traded in one command.
